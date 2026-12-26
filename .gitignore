@@ -1,0 +1,17 @@
+logs/
+work/
+ipsw/
+blobs/
+ramdisk/work/
+ramdisk/boot/
+*.log
+*.bak
+*.bak_*
+*.dmg
+*.ipsw
+*.shsh
+*.shsh2
+*.img4
+*.im4p
+.lo1down_*
+__pycache__/
