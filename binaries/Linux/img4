@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+IN=""; OUT=""; IM4M=""; TYPE=""; PATCH=""; CREATE=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -i) IN="$2"; shift 2 ;;
+    -o) OUT="$2"; shift 2 ;;
+    -M) IM4M="$2"; shift 2 ;;
+    -T) TYPE="$2"; shift 2 ;;
+    -P) PATCH="$2"; shift 2 ;;
+    -A) CREATE=1; shift ;;
+    -J) shift ;;
+    *) shift ;;
+  esac
+done
+
+TOOL="$PREFIX/bin/img4tool"
+TMP="$(mktemp /tmp/img4wrap.XXXXXX.im4p)"
+trap 'rm -f "$TMP"' EXIT
+
+if [ -z "$IM4M" ]; then
+  if ! "$TOOL" -e -o "$OUT" "$IN"; then
+    python3 - "$IN" "$TMP" << 'PY'
+import sys
+data = open(sys.argv[1], "rb").read()
+idx = data.find(b"bvx2")
+if idx == -1:
+    sys.exit(1)
+open(sys.argv[2], "wb").write(data[idx:])
+PY
+    "$PREFIX/bin/lzfse" -decode -i "$TMP" -o "$OUT" || exit 1
+  fi
+  python3 - "$OUT" << 'PY'
+import struct, sys
+p = sys.argv[1]
+data = open(p, "rb").read()
+if len(data) >= 28 and data[:4] == b"\xca\xfe\xba\xbe":
+    _, nfat = struct.unpack(">II", data[:8])
+    if nfat == 1:
+        _, _, off, size, _ = struct.unpack(">IIIII", data[8:28])
+        open(p, "wb").write(data[off:off+size])
+PY
+elif [ -n "$PATCH" ]; then
+  PDIR="$(dirname "$PATCH")"
+  FAT="$(mktemp /tmp/kc.XXXXXX.fat)"
+  python3 - "$PDIR/kcache.patched" "$FAT" << 'PY'
+import struct, sys
+raw = open(sys.argv[1], "rb").read()
+cputype, cpusubtype = struct.unpack("<II", raw[4:12])
+hdr = struct.pack(">IIIIIII", 0xcafebabe, 1, cputype, cpusubtype, 28, len(raw), 0)
+open(sys.argv[2], "wb").write(hdr + raw)
+PY
+  "$TOOL" -c "$TMP" -t "${TYPE:-rkrn}" -d "KernelCacheBuilder_release-2238.120.2" "$FAT" && \
+  "$TOOL" -c "$OUT" -p "$TMP" -m "$IM4M"
+  rm -f "$FAT"
+elif [ "$CREATE" -eq 1 ]; then
+  "$TOOL" -c "$TMP" -t "$TYPE" "$IN" && \
+  "$TOOL" -c "$OUT" -p "$TMP" -m "$IM4M"
+else
+  if [ -n "$TYPE" ]; then
+    "$TOOL" -n "$TYPE" -o "$TMP" "$IN" && \
+    "$TOOL" -c "$OUT" -p "$TMP" -m "$IM4M"
+  else
+    "$TOOL" -c "$OUT" -p "$IN" -m "$IM4M"
+  fi
+fi
